@@ -17,6 +17,9 @@ pub enum WorkerConfig {
         output: PathBuf,
         format: NamingFormat,
         model: String,
+        /// Also take audio in child and grandchild folders, and write every
+        /// renamed file into the single output folder.
+        recursive: bool,
     },
     Slice {
         input: PathBuf,
@@ -147,6 +150,7 @@ pub fn spawn_worker(
                 output,
                 format,
                 model,
+                recursive,
             } => {
                 cmd.arg("folder")
                     .arg("--input")
@@ -157,6 +161,9 @@ pub fn spawn_worker(
                     .arg(format.as_str())
                     .arg("--model")
                     .arg(model);
+                if *recursive {
+                    cmd.arg("--recursive");
+                }
                 output.clone()
             }
             WorkerConfig::Slice {

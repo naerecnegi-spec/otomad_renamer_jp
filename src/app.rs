@@ -48,6 +48,7 @@ pub struct OtoMadRenamerApp {
     t1_output: String,
     t1_format: NamingFormat,
     t1_model: String,
+    t1_recursive: bool,
 
     // Tab 2: Slice + Transcribe
     t2_input: String,
@@ -95,6 +96,7 @@ impl OtoMadRenamerApp {
             t1_output: String::new(),
             t1_format: NamingFormat::Numbered,
             t1_model: "large-v3-turbo".to_string(),
+            t1_recursive: false,
 
             t2_input: String::new(),
             t2_output: String::new(),
@@ -161,6 +163,7 @@ impl OtoMadRenamerApp {
                 output,
                 format: self.t1_format,
                 model: self.t1_model.clone(),
+                recursive: self.t1_recursive,
             },
             ctx,
         );
@@ -602,6 +605,19 @@ impl OtoMadRenamerApp {
                 }
             }
         });
+
+        ui.add_space(8.0);
+        ui.checkbox(
+            &mut self.t1_recursive,
+            "子フォルダ・孫フォルダの音声も集め、1つのフォルダにまとめる",
+        );
+        ui.label(
+            RichText::new(
+                "入力フォルダより下の階層にある WAV / MP3 / FLAC / OGG も対象にし、リネーム結果は出力先の1つのフォルダにまとめます。",
+            )
+            .size(12.0)
+            .color(Color32::from_gray(160)),
+        );
 
         ui.add_space(8.0);
         ui.columns(2, |cols| {

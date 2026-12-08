@@ -29,6 +29,11 @@ def main() -> int:
     p_folder.add_argument("--output", required=True)
     p_folder.add_argument("--format", default="001_セリフ")
     p_folder.add_argument("--model", default="large-v3-turbo")
+    p_folder.add_argument(
+        "--recursive",
+        action="store_true",
+        help="子フォルダ・孫フォルダ以降の音声も集め、出力先の1フォルダにまとめる",
+    )
 
     p_slice = sub.add_parser("slice")
     p_slice.add_argument("--input", required=True)
@@ -58,6 +63,7 @@ def main() -> int:
                 model_size=args.model,
                 progress=on_progress,
                 status_cb=on_status,
+                recursive=args.recursive,
             )
         else:
             msg, results = core.slice_and_transcribe(

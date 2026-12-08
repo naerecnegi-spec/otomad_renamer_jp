@@ -84,11 +84,87 @@ def transcribe_audio(whisper_model, audio_path):
     full_text = "".join(s.text for s in segments).strip()
     return full_text
 
-def process_sliced_folder(input_folder, output_folder, naming_format="001_セリフ", model_size="small", progress=None, status_cb=None):
+AUDIO_EXTENSIONS = (".wav", ".mp3", ".flac", ".ogg")
+
+
+def _is_same_or_under(path, root):
+    path_abs = os.path.normcase(os.path.abspath(path))
+    root_abs = os.path.normcase(os.path.abspath(root))
+    if path_abs == root_abs:
+        return True
+    try:
+        return os.path.commonpath([path_abs, root_abs]) == root_abs
+    except ValueError:
+        return False
+
+
+def collect_audio_files(input_folder, recursive=False, exclude_dir=None):
+    """List audio files as (label, absolute path), sorted by label.
+
+    Without recursive, only files sitting directly in input_folder are
+    returned and label is the file name. With recursive, child folders,
+    grandchild folders, and anything deeper are included. label is then
+    the relative path with forward slashes, so the mapping can show where
+    each file came from after they are flattened into one folder.
+
+    exclude_dir is skipped only when it is inside input_folder. That keeps
+    an output folder placed under the input from being picked up again.
+    """
+    input_abs = os.path.abspath(input_folder)
+    exclude_abs = None
+    if exclude_dir and recursive and _is_same_or_under(exclude_dir, input_abs):
+        candidate = os.path.abspath(exclude_dir)
+        if os.path.normcase(candidate) != os.path.normcase(input_abs):
+            exclude_abs = candidate
+
+    found = []
+
+    def add_from(dirpath, names):
+        for name in names:
+            if not name.lower().endswith(AUDIO_EXTENSIONS):
+                continue
+            path = os.path.join(dirpath, name)
+            if not os.path.isfile(path):
+                continue
+            if exclude_abs and _is_same_or_under(path, exclude_abs):
+                continue
+            if recursive:
+                label = os.path.relpath(path, input_abs).replace("\\", "/")
+            else:
+                label = name
+            found.append((label, os.path.abspath(path)))
+
+    if not recursive:
+        try:
+            add_from(input_abs, os.listdir(input_abs))
+        except OSError:
+            return []
+    else:
+        for dirpath, dirnames, filenames in os.walk(input_abs):
+            if exclude_abs and _is_same_or_under(dirpath, exclude_abs):
+                dirnames[:] = []
+                continue
+            if exclude_abs:
+                dirnames[:] = [
+                    d
+                    for d in dirnames
+                    if not _is_same_or_under(os.path.join(dirpath, d), exclude_abs)
+                ]
+            add_from(dirpath, filenames)
+
+    found.sort(key=lambda item: item[0])
+    return found
+
+
+def process_sliced_folder(input_folder, output_folder, naming_format="001_セリフ", model_size="small", progress=None, status_cb=None, recursive=False):
     os.makedirs(output_folder, exist_ok=True)
     whisper_model = get_whisper_model(model_size=model_size, device="cuda", status_cb=status_cb)
-    
-    files = [f for f in sorted(os.listdir(input_folder)) if f.lower().endswith(('.wav', '.mp3', '.flac', '.ogg'))]
+
+    files = collect_audio_files(
+        input_folder,
+        recursive=recursive,
+        exclude_dir=output_folder,
+    )
     total = len(files)
     if total == 0:
         return "入力フォルダに音声ファイルが見つかりませんでした。", []
@@ -96,28 +172,27 @@ def process_sliced_folder(input_folder, output_folder, naming_format="001_セリ
     results = []
     used_names = {}
 
-    for idx, f in enumerate(files):
+    for idx, (label, src_path) in enumerate(files):
         if progress is not None:
             try:
-                progress((idx + 1) / total, desc=f"認識中 ({idx+1}/{total}): {f[:25]}...")
+                progress((idx + 1) / total, desc=f"認識中 ({idx+1}/{total}): {label[:40]}...")
             except Exception:
                 try:
                     progress((idx + 1) / total)
                 except Exception:
                     pass
 
-        src_path = os.path.join(input_folder, f)
         text = transcribe_audio(whisper_model, src_path)
         safe_text = sanitize_filename(text)
         
         # Format filename
         prefix_num = f"{idx+1:04d}"
+        orig_stem = os.path.splitext(os.path.basename(src_path))[0]
         if naming_format == "001_セリフ":
             target_base = f"{prefix_num}_{safe_text}"
         elif naming_format == "セリフ":
             target_base = safe_text
         elif naming_format == "元名_セリフ":
-            orig_stem = os.path.splitext(f)[0]
             target_base = f"{orig_stem}_{safe_text}"
         else:
             target_base = f"{prefix_num}_{safe_text}"
@@ -133,7 +208,7 @@ def process_sliced_folder(input_folder, output_folder, naming_format="001_セリ
         dst_path = os.path.join(output_folder, final_name)
         shutil.copy2(src_path, dst_path)
 
-        results.append([idx + 1, final_name, text, f])
+        results.append([idx + 1, final_name, text, label])
 
     # Save mapping file
     mapping_txt = os.path.join(output_folder, "mapping.txt")
@@ -149,8 +224,9 @@ def process_sliced_folder(input_folder, output_folder, naming_format="001_セリ
             ft.write(f"[{r[0]:04d}] {r[1]} -> 「{r[2]}」 (元: {r[3]})\n")
 
     list_path = write_gpt_sovits_list(output_folder, results)
+    scope = " 子フォルダ・孫フォルダも含めて、1つのフォルダにまとめました。" if recursive else ""
     return (
-        f"🎉 完了！全 {total} 件の音声を '{output_folder}' に書き起こし＆リネーム出力しました。\n"
+        f"🎉 完了！全 {total} 件の音声を '{output_folder}' に書き起こし＆リネーム出力しました。{scope}\n"
         f"GPT-SoVITS用リスト: {list_path}（話者名はフォルダ名、言語は ja）"
     ), results
 
